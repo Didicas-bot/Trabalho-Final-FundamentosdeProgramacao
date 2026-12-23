@@ -1,0 +1,488 @@
+import os
+
+# Cada país é um dicionário:
+#   {"nome": ..., "codigo": ..., "internet": {ano: valor}, "investigacao": {...}, "industria": {...}}
+# Cada meta é um dicionário:
+#   {"nome": ..., "indicador": ..., "valor": ..., "relacao": ...}
+
+NOMES_INDICADORES = {"internet": "Internet", "investigacao": "I&D", "industria": "Indústria"}
+UNIDADES = {"internet": "% da população", "investigacao": "% do PIB", "industria": "% do PIB"}
+RELACOES = [">", "<", "=", ">=", "<="]
+FICHEIROS = ["internet.csv", "investigacao.csv", "industria.csv"]
+
+
+# ============================================================
+# LEITURA DOS FICHEIROS
+# ============================================================
+def pasta_tem_csv(pasta):
+    # True se a pasta tem os 3 ficheiros CSV
+    for nome in FICHEIROS:
+        if not os.path.isfile(os.path.join(pasta, nome)):
+            return False
+    return True
+
+
+def encontrar_pasta():
+    # procura os CSV: primeiro ao lado deste programa, depois na pasta atual,
+    # e por fim nas subpastas "data" e "Dados MATD"
+    aqui = os.path.dirname(os.path.abspath(__file__))
+    bases = [aqui, os.getcwd()]
+    for base in bases:
+        candidatas = [base, os.path.join(base, "data"), os.path.join(base, "Dados MATD")]
+        for pasta in candidatas:
+            if pasta_tem_csv(pasta):
+                return pasta
+
+    # não encontrou: pede ao utilizador
+    while True:
+        print("Não encontrei os ficheiros CSV.")
+        pasta = input("Escreva o caminho da pasta onde estão (Enter para cancelar): ")
+        pasta = pasta.strip().strip('"')
+        if pasta == "":
+            return None
+        if os.path.isfile(pasta):         # se colou o caminho de um ficheiro, usa a pasta dele
+            pasta = os.path.dirname(pasta)
+        if pasta_tem_csv(pasta):
+            return pasta
+        print("Essa pasta não tem os 3 ficheiros (internet.csv, investigacao.csv, industria.csv).")
+        print("Escreva só o caminho da pasta, por exemplo: C:\\Users\\simao\\Downloads\\Dados MATD")
+
+
+def ler_csv(caminho, ignorar_zeros):
+    # devolve uma lista de tuplos (nome, codigo, ano, valor)
+    registos = []
+    ficheiro = open(caminho, encoding="utf-8")
+    linhas = ficheiro.readlines()
+    ficheiro.close()
+
+    for linha in linhas[1:]:              # [1:] ignora o cabeçalho
+        partes = linha.strip().split(",")
+        if len(partes) != 4:
+            continue
+        try:
+            ano = int(partes[2])
+            valor = float(partes[3])
+        except ValueError:
+            continue
+        if ignorar_zeros and valor == 0:  # na indústria, 0 significa sem dados
+            continue
+        registos.append((partes[0], partes[1], ano, valor))
+    return registos
+
+
+def carregar_datasets():
+    # devolve a lista de países (ordenada por nome); lista vazia se falhar
+    pasta = encontrar_pasta()
+    if pasta is None:
+        return []
+
+    try:
+        internet = ler_csv(os.path.join(pasta, "internet.csv"), False)
+        investigacao = ler_csv(os.path.join(pasta, "investigacao.csv"), False)
+        industria = ler_csv(os.path.join(pasta, "industria.csv"), True)
+    except OSError:
+        print("Erro ao ler os ficheiros.")
+        return []
+
+    paises = {}    # nome -> dicionário do país
+    conjuntos = [(internet, "internet"), (investigacao, "investigacao"), (industria, "industria")]
+    for registos, indicador in conjuntos:
+        for nome, codigo, ano, valor in registos:
+            if nome not in paises:
+                paises[nome] = {"nome": nome, "codigo": codigo,
+                                "internet": {}, "investigacao": {}, "industria": {}}
+            paises[nome][indicador][ano] = valor
+
+    lista = []
+    for nome in sorted(paises):            # ordem alfabética
+        lista.append(paises[nome])
+
+    print("Internet:", len(internet), "registos lidos")
+    print("I&D:", len(investigacao), "registos lidos")
+    print("Indústria:", len(industria), "registos lidos")
+    print("Total de países carregados:", len(lista))
+    return lista
+
+
+# ============================================================
+# PAÍSES
+# ============================================================
+def texto_valor(valor):
+    # devolve o valor em texto, ou "sem dados"
+    if valor is None:
+        return "sem dados"
+    return str(round(valor, 2))
+
+
+def listar_paises(paises):
+    numero = 1
+    for pais in paises:
+        print(numero, "-", pais["nome"], "(" + pais["codigo"] + ")")
+        numero = numero + 1
+    print("Total:", len(paises), "países")
+
+
+def procurar_pais(paises, texto):
+    # procura por nome ou código; devolve None se não encontrar
+    texto = texto.strip().lower()
+    for pais in paises:
+        if pais["nome"].lower() == texto or pais["codigo"].lower() == texto:
+            return pais
+    return None
+
+
+def consultar_indicadores(pais, ano):
+    print()
+    print(pais["nome"], "(" + pais["codigo"] + ") -", ano)
+    for indicador in NOMES_INDICADORES:
+        valor = pais[indicador].get(ano)
+        print(NOMES_INDICADORES[indicador] + ":", texto_valor(valor), UNIDADES[indicador])
+
+
+def comparar_paises(pais1, pais2, ano):
+    print()
+    print("Comparação em", ano)
+    print("Indicador   |", pais1["nome"], "|", pais2["nome"])
+    for indicador in NOMES_INDICADORES:
+        v1 = texto_valor(pais1[indicador].get(ano))
+        v2 = texto_valor(pais2[indicador].get(ano))
+        print(NOMES_INDICADORES[indicador], "|", v1, "|", v2, "|", UNIDADES[indicador])
+
+
+# ============================================================
+# METAS
+# ============================================================
+def meta_em_texto(meta):
+    return (meta["nome"] + ": " + NOMES_INDICADORES[meta["indicador"]] + " "
+            + meta["relacao"] + " " + str(meta["valor"]))
+
+
+def listar_metas(metas):
+    if len(metas) == 0:
+        print("Não existem metas.")
+        return
+    numero = 1
+    for meta in metas:
+        print(numero, "-", meta_em_texto(meta))
+        numero = numero + 1
+
+
+def criar_meta(metas, nome, indicador, valor, relacao):
+    meta = {"nome": nome, "indicador": indicador, "valor": valor, "relacao": relacao}
+    metas.append(meta)
+    print("Meta criada:", meta_em_texto(meta))
+
+
+def editar_meta(meta, nome, indicador, valor, relacao):
+    # só altera o que não vier vazio / None
+    if nome != "":
+        meta["nome"] = nome
+    if indicador != "":
+        meta["indicador"] = indicador
+    if valor is not None:
+        meta["valor"] = valor
+    if relacao != "":
+        meta["relacao"] = relacao
+    print("Meta atualizada:", meta_em_texto(meta))
+
+
+def apagar_meta(metas, posicao):
+    metas.pop(posicao)
+    print("Meta apagada. Metas que restam:")
+    listar_metas(metas)
+
+
+def cumpre(meta, valor_pais):
+    # True se o valor do país cumpre a meta
+    if valor_pais is None:
+        return False
+    relacao = meta["relacao"]
+    objetivo = meta["valor"]
+    if relacao == ">":
+        return valor_pais > objetivo
+    elif relacao == "<":
+        return valor_pais < objetivo
+    elif relacao == "=":
+        return valor_pais == objetivo
+    elif relacao == ">=":
+        return valor_pais >= objetivo
+    else:
+        return valor_pais <= objetivo
+
+
+def paises_que_cumprem(paises, meta, ano):
+    # mostra os países que cumprem a meta num determinado ano
+    total = 0
+    for pais in paises:
+        valor = pais[meta["indicador"]].get(ano)
+        if cumpre(meta, valor):
+            print(pais["nome"], "(" + pais["codigo"] + ") -", ano, ":", round(valor, 2))
+            total = total + 1
+    print("Total:", total, "países")
+
+
+def anos_que_cumpre(pais, meta):
+    # mostra os anos em que um país cumpre a meta
+    total = 0
+    valores = pais[meta["indicador"]]
+    for ano in sorted(valores):
+        if cumpre(meta, valores[ano]):
+            print(ano, ":", round(valores[ano], 2))
+            total = total + 1
+    print("Total:", total, "anos")
+
+
+# ============================================================
+# PEDIR DADOS AO UTILIZADOR (repete até estar certo; Enter cancela)
+# ============================================================
+def pedir_pais(paises, mensagem):
+    while True:
+        texto = input(mensagem)
+        if texto == "":
+            return None
+        pais = procurar_pais(paises, texto)
+        if pais is not None:
+            return pais
+        print("País não encontrado.")
+
+
+def pedir_ano():
+    while True:
+        texto = input("Ano: ")
+        if texto == "":
+            return None
+        try:
+            return int(texto)
+        except ValueError:
+            print("Ano inválido. Escreva um número (ex: 2020).")
+
+
+def pedir_numero(mensagem):
+    while True:
+        texto = input(mensagem)
+        if texto == "":
+            return None
+        try:
+            return float(texto.replace(",", "."))
+        except ValueError:
+            print("Valor inválido. Escreva um número (ex: 3.0).")
+
+
+def pedir_indicador():
+    print("Indicador: 1-Internet  2-I&D  3-Indústria")
+    while True:
+        escolha = input("Escolha (Enter para cancelar): ")
+        if escolha == "":
+            return None
+        if escolha == "1":
+            return "internet"
+        elif escolha == "2":
+            return "investigacao"
+        elif escolha == "3":
+            return "industria"
+        print("Opção inválida.")
+
+
+def pedir_relacao():
+    print("Relação:")
+    print("1 - maior (>)")
+    print("2 - menor (<)")
+    print("3 - igual (=)")
+    print("4 - maior ou igual (>=)")
+    print("5 - menor ou igual (<=)")
+    while True:
+        escolha = input("Escolha (Enter para cancelar): ")
+        if escolha == "":
+            return None
+        if escolha == "1":
+            return ">"
+        elif escolha == "2":
+            return "<"
+        elif escolha == "3":
+            return "="
+        elif escolha == "4":
+            return ">="
+        elif escolha == "5":
+            return "<="
+        print("Opção inválida.")
+
+
+def pedir_meta(metas):
+    # mostra as metas e devolve a posição da escolhida (ou -1 se cancelar)
+    if len(metas) == 0:
+        print("Não existem metas.")
+        return -1
+    listar_metas(metas)
+    while True:
+        texto = input("Número da meta (Enter para cancelar): ")
+        if texto == "":
+            return -1
+        try:
+            numero = int(texto)
+        except ValueError:
+            print("Escreva um número.")
+            continue
+        if numero >= 1 and numero <= len(metas):
+            return numero - 1
+        print("Número fora da lista.")
+
+
+# ============================================================
+# OPÇÕES DO MENU
+# ============================================================
+def opcao_consultar(paises):
+    pais = pedir_pais(paises, "País (nome ou código, Enter para cancelar): ")
+    if pais is None:
+        return
+    ano = pedir_ano()
+    if ano is None:
+        return
+    consultar_indicadores(pais, ano)
+
+
+def opcao_comparar(paises):
+    pais1 = pedir_pais(paises, "1.º país (nome ou código, Enter para cancelar): ")
+    if pais1 is None:
+        return
+    pais2 = pedir_pais(paises, "2.º país (nome ou código, Enter para cancelar): ")
+    if pais2 is None:
+        return
+    ano = pedir_ano()
+    if ano is None:
+        return
+    comparar_paises(pais1, pais2, ano)
+
+
+def opcao_criar_meta(metas):
+    nome = input("Nome da meta (Enter para cancelar): ")
+    if nome == "":
+        return
+    indicador = pedir_indicador()
+    if indicador is None:
+        return
+    relacao = pedir_relacao()
+    if relacao is None:
+        return
+    valor = pedir_numero("Valor objetivo: ")
+    if valor is None:
+        return
+    criar_meta(metas, nome, indicador, valor, relacao)
+
+
+def opcao_editar_meta(metas):
+    posicao = pedir_meta(metas)
+    if posicao == -1:
+        return
+    print("Deixe vazio (Enter) para manter o valor atual.")
+    nome = input("Novo nome: ")
+    indicador = ""
+    if input("Alterar o indicador? (s/n): ") == "s":
+        novo = pedir_indicador()
+        if novo is not None:
+            indicador = novo
+    relacao = ""
+    if input("Alterar a relação? (s/n): ") == "s":
+        nova = pedir_relacao()
+        if nova is not None:
+            relacao = nova
+    valor = pedir_numero("Novo valor objetivo: ")
+    editar_meta(metas[posicao], nome, indicador, valor, relacao)
+
+
+def opcao_apagar_meta(metas):
+    posicao = pedir_meta(metas)
+    if posicao == -1:
+        return
+    if input("Tem a certeza? (s/n): ") == "s":
+        apagar_meta(metas, posicao)
+    else:
+        print("Operação cancelada.")
+
+
+def opcao_visualizar(paises, metas):
+    posicao = pedir_meta(metas)
+    if posicao == -1:
+        return
+    meta = metas[posicao]
+    print("1 - Países que cumprem a meta num ano")
+    print("2 - Anos em que um país cumpre a meta")
+    modo = input("Escolha: ")
+    if modo == "1":
+        ano = pedir_ano()
+        if ano is not None:
+            paises_que_cumprem(paises, meta, ano)
+    elif modo == "2":
+        pais = pedir_pais(paises, "País (nome ou código, Enter para cancelar): ")
+        if pais is not None:
+            anos_que_cumpre(pais, meta)
+    else:
+        print("Opção inválida.")
+
+
+def mostrar_menu():
+    print()
+    print("=" * 60)
+    print(" Plataforma de Monitorização da Transformação Digital e Industrial")
+    print("=" * 60)
+    print(" 1. Carregar datasets")
+    print(" 2. Listar países")
+    print(" 3. Consultar indicadores de um país / ano")
+    print(" 4. Comparar indicadores entre países")
+    print(" 5. Criar meta de transformação digital")
+    print(" 6. Listar metas")
+    print(" 7. Editar meta")
+    print(" 8. Apagar meta")
+    print(" 9. Visualizar países que cumprem uma meta selecionada")
+    print("10. Sair")
+    print("=" * 60)
+
+
+# ============================================================
+# PROGRAMA PRINCIPAL
+# ============================================================
+def main():
+    paises = []
+    metas = []
+
+    while True:
+        mostrar_menu()
+        opcao = input("Escolha uma opção: ")
+
+        if opcao == "1":
+            paises = carregar_datasets()
+        elif opcao == "2":
+            if len(paises) == 0:
+                print("Carregue primeiro os datasets (opção 1).")
+            else:
+                listar_paises(paises)
+        elif opcao == "3":
+            if len(paises) == 0:
+                print("Carregue primeiro os datasets (opção 1).")
+            else:
+                opcao_consultar(paises)
+        elif opcao == "4":
+            if len(paises) == 0:
+                print("Carregue primeiro os datasets (opção 1).")
+            else:
+                opcao_comparar(paises)
+        elif opcao == "5":
+            opcao_criar_meta(metas)
+        elif opcao == "6":
+            listar_metas(metas)
+        elif opcao == "7":
+            opcao_editar_meta(metas)
+        elif opcao == "8":
+            opcao_apagar_meta(metas)
+        elif opcao == "9":
+            if len(paises) == 0:
+                print("Carregue primeiro os datasets (opção 1).")
+            else:
+                opcao_visualizar(paises, metas)
+        elif opcao == "10":
+            print("Até à próxima!")
+            break
+        else:
+            print("Opção inválida. Escolha um número entre 1 e 10.")
+
+
+main()
